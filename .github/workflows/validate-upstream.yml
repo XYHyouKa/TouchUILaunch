@@ -1,0 +1,62 @@
+name: Validate upstream Windows source
+
+on:
+  push:
+    branches: ['feat/ci-upstream-validation-20261127']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-upstream-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Jerry12228/TouchUILaunch
+          ref: 43c4b0dee9401f8b4d42344488c7f70d0ea1ccfb
+          persist-credentials: false
+      - name: Build and verify the exact upstream source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = '43c4b0dee9401f8b4d42344488c7f70d0ea1ccfb'
+          if ((git rev-parse HEAD) -ne $expected) { throw 'Unexpected source revision' }
+          & ./scripts/full.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream verification failed' }
+          if (git status --porcelain) { throw 'Verification changed the source tree' }
+          New-Item -ItemType Directory -Path validation-tools | Out-Null
+          Copy-Item -LiteralPath build/windows-x64-release/Release/GITouchTests.exe,build/windows-x64-release/Release/ButtonLayoutTests.exe -Destination validation-tools
+          $hashes = @{}
+          foreach ($name in 'TouchUILaunch.exe','TouchUILaunch.dll') {
+            $hashes[$name] = (Get-FileHash -LiteralPath (Join-Path dist $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          @{
+            sourceRepository = 'Jerry12228/TouchUILaunch'
+            sourceCommit = $expected
+            sourceTree = (git rev-parse 'HEAD^{tree}')
+            sourceTreeClean = $true
+            fullVerificationExit = 0
+            workflowRepository = $env:GITHUB_REPOSITORY
+            workflowCommit = $env:GITHUB_SHA
+            workflowRunId = $env:GITHUB_RUN_ID
+            runtimeSha256 = $hashes
+          } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath validation-build.json -Encoding utf8
+      - name: Upload verified package and read-only sample tools
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: TouchUILaunch-upstream-43c4b0d-${{ github.run_id }}
+          path: |
+            dist/
+            validation-tools/
+            validation-build.json
+          if-no-files-found: error
+          retention-days: 7
