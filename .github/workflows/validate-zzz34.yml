@@ -1,0 +1,69 @@
+name: Validate ZZZ native button layout
+
+on:
+  push:
+    branches: ['feat/ci-zzz-34-validation-20261202']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-zzz34-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build native package
+        id: build
+        run: |
+          & ./scripts/build.ps1
+          if ($LASTEXITCODE) { throw 'Native build failed' }
+      - name: Verify fixtures, CLI and boundaries
+        id: verify
+        run: |
+          & ./scripts/test.ps1
+          if ($LASTEXITCODE) { throw 'Verification failed' }
+          git diff --check
+          if ($LASTEXITCODE) { throw 'Whitespace check failed' }
+          if (git status --porcelain) { throw 'Verification changed tracked source' }
+      - name: Record artifact identity
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path validation-tools | Out-Null
+          Copy-Item -LiteralPath build/windows-x64-release/Release/ButtonLayoutTests.exe -Destination validation-tools
+          $hashes = @{}
+          foreach ($name in 'TouchUILaunch.exe','TouchUILaunch.dll') {
+            $hashes[$name] = (Get-FileHash -LiteralPath (Join-Path dist $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          @{
+            sourceRepository = $env:GITHUB_REPOSITORY
+            sourceCommit = (git rev-parse HEAD)
+            sourceTree = (git rev-parse 'HEAD^{tree}')
+            upstreamBase = '7b7d558a1bcf22288f5985f2b90f7a2dcfd1eff7'
+            workflowRunId = $env:GITHUB_RUN_ID
+            verificationOutcome = '${{ steps.verify.outcome }}'
+            runtimeSha256 = $hashes
+            externalGameSamplesUploaded = $false
+          } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath validation-build.json -Encoding utf8
+      - name: Upload native package and read-only sample tool
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: TouchUILaunch-zzz34-${{ github.run_id }}
+          path: |
+            dist/
+            validation-tools/
+            validation-build.json
+          if-no-files-found: error
+          retention-days: 7
