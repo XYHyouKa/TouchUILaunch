@@ -528,6 +528,21 @@ void native_discovery() {
     check(!f.resolve().plan,"native handlers using different slots rejected");
     f.bytes=original;f.make_native_gate(0x5800,true,3);f.make_native_apply(0x6000,0x5800,true);
     check(!f.resolve().plan,"native duplicate role/caller rejected");
+    f.bytes=original;f.make_gate(f.size,false);f.make_apply(f.size_apply,f.size,false);
+    check(!f.resolve().plan,"native/legacy mixed pair rejected");
+    f.bytes=original;
+    put<int32_t>(f.bytes,plan.sites[2].patch+1,static_cast<int32_t>(int64_t(plan.sites[2].native_call+1)-int64_t(plan.sites[2].patch)-5));
+    check(!f.resolve().plan,"native cold join with an interior target rejected");
+    {
+        const discovery::Image image(original,[&](uintptr_t at,std::span<uint8_t> target) {
+            if(at>=0x8000)throw discovery::MemoryReadError("native slot read failure");
+            std::copy_n(original.data()+at,target.size(),target.data());
+        });
+        const auto failed=discovery::button_layout::resolve(image,f.getter,f.initialized,
+            discovery::x64::calls_to(image,f.getter),Fixture::owner);
+        check(!failed.plan && failed.error.find("native slot read failure")!=std::string::npos,
+            "native memory read faults reject the entire optional feature");
+    }
     NativeFixture moved(0x1000);result=moved.resolve();check(result.plan.has_value(),result.error.c_str());
     check(result.plan->sites[0].gate==moved.position && result.plan->sites[1].gate==moved.size,"native relocated role discovery");
     NativeFixture aligned(0,3,3);result=aligned.resolve();check(result.plan && result.plan->sites.size()==2,"two aligned native calls");
@@ -535,9 +550,9 @@ void native_discovery() {
     check(result.plan && result.plan->sites.size()==4 && result.plan->sites[2].edit==Edit::layout_rejoin_equal,
         "both unaligned calls retain two independently proven cold rejoins");
 }
-void native_execution_and_safety() {
+void native_execution_and_safety(int position_mod,int size_mod) {
     using namespace discovery::button_layout;
-    NativeFixture f;const auto resolved=f.resolve();check(resolved.plan.has_value(),resolved.error.c_str());
+    NativeFixture f(0,position_mod,size_mod);const auto resolved=f.resolve();check(resolved.plan.has_value(),resolved.error.c_str());
     const auto plan=*resolved.plan;test_module::Mapping mapping(f.bytes);
     mapping.put<uintptr_t>(Fixture::owner,mapping.base+Fixture::klass);
     mapping.put<uintptr_t>(Fixture::active_slot,mapping.base+f.active);
@@ -567,14 +582,16 @@ void native_execution_and_safety() {
     check(!patch.install(mapping.base,wrong) && FaultMemory::protects==0,"native redirected cold target never writes");
     wrong=plan;wrong.sites[0].layout++;
     check(!patch.install(mapping.base,wrong) && FaultMemory::protects==0,"native wrong effective getter never writes");
-    const auto untouched=(plan.sites[1].native_call+6)&~uintptr_t{7};
+    const auto& fallback=plan.sites[0].edit==Edit::layout_return?plan.sites[0]:plan.sites[1];
+    const auto untouched=(fallback.native_call+6)&~uintptr_t{7};
     const auto saved=*reinterpret_cast<const uint64_t*>(mapping.base+untouched);
     write_word(mapping.base+untouched,saved^uint64_t{0x100000000});
     check(!patch.install(mapping.base,plan) && FaultMemory::protects==0,"native stale retained hardware check rejects before writes");
     write_word(mapping.base+untouched,saved);original();
     for(unsigned failed=1;failed<=plan.sites.size();++failed) {
         FaultMemory::reset();FaultMemory::fail_exchange={failed};
-        check(!patch.install(mapping.base,plan) && !patch.has_pending(),"native partial install rolls back all owned edits");original();
+        check(!patch.install(mapping.base,plan) && !patch.has_pending(),"native partial install rolls back all owned edits");
+        check(FaultMemory::exchanges>=failed,"native injected exchange failure was reached");original();
     }
     FaultMemory::reset();check(patch.install(mapping.base,plan),"native patch installed");
     for(uint8_t ready:{uint8_t{1},uint8_t{0}}) {
@@ -591,9 +608,12 @@ void native_execution_and_safety() {
     // The aligned-call edit adds a Mobile guard; the UI-return edit deliberately
     // leaves its alternate hardware path alone rather than granting success.
     mapping.put<uint8_t>(Fixture::hotfix,1);
-    check(position(receiver.data()) && !size(receiver.data()),"native alternate unaligned path is not forced through");
+    check(position(receiver.data())==(plan.sites[0].edit==Edit::layout_call) &&
+        size(receiver.data())==(plan.sites[1].edit==Edit::layout_call),"native alternate unaligned path is not forced through");
     mapping.put<int>(Fixture::ui,2);check(!position(receiver.data()) && !size(receiver.data()),"native alternate Desktop cannot gain acceptance");
-    mapping.put<int>(NativeFixture::physical,1);check(!position(receiver.data()) && size(receiver.data()),"native unedited alternate hardware behavior retained");
+    mapping.put<int>(NativeFixture::physical,1);
+    check(position(receiver.data())==(plan.sites[0].edit==Edit::layout_return) &&
+        size(receiver.data())==(plan.sites[1].edit==Edit::layout_return),"native unedited alternate hardware behavior retained");
     mapping.put<int>(NativeFixture::physical,3);mapping.put<int>(Fixture::ui,1);mapping.put<uint8_t>(Fixture::hotfix,0);
     check(*reinterpret_cast<const int*>(mapping.base+NativeFixture::physical)==3 &&
         *reinterpret_cast<const uintptr_t*>(mapping.base+NativeFixture::source_slot)==mapping.base+f.native_device,
@@ -632,7 +652,7 @@ int main(int argc,char** argv) {
         if(argc==3 && std::string(argv[1])=="--sample"){static_sample(argv[2]);return 0;}
         check(argc==1,"usage: ButtonLayoutTests [--sample GameAssembly.dll]");
         negatives();execution_and_ownership();review_safety();branched_discovery();branched_execution_and_ownership();
-        native_discovery();native_execution_and_safety();
+        native_discovery();native_execution_and_safety(3,0);native_execution_and_safety(0,3);
         std::cout<<"PASS: button layout semantic discovery, warm/cold eligibility and atomic ownership\n";return 0;
     }
     catch(const std::exception& ex){std::cerr<<"FAIL: "<<ex.what()<<"\n";return 1;}

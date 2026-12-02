@@ -399,6 +399,11 @@ inline Handler gate(const Image& image,uintptr_t entry,uintptr_t call,uintptr_t 
     site.replacement=*replacement;
     Handler result{site,busy,slot,active,init.relative(image),ui_class};result.rejoin=rejoin;
     remember(image,result.evidence,entry,end-entry);
+    // A cold operand can end at the function boundary while its atomic word
+    // also contains untouched padding/next-instruction bytes. Own evidence for
+    // the complete word before allowing the existing CAS installer to touch it.
+    for(const auto* edit:{&result.site,result.rejoin?&*result.rejoin:nullptr})
+        if(edit && edit->word+8>end)remember(image,result.evidence,edit->word,8);
     return result;
 }
 inline bool load_receiver(const x64::Ins& i,int reg,int32_t offset) {
