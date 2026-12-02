@@ -291,7 +291,7 @@ struct Handler {
 };
 inline bool saved_boolean(const x64::Ins& i) {
     return i.h.opcode==0x0f && i.h.opcode2==0x94 && i.h.modrm_mod==3 &&
-        i.rm()==6 && i.h.rex && !i.h.rex_b;
+        i.h.modrm_reg==0 && i.rm()==6 && i.h.rex==0x40 && i.h.len==4;
 }
 inline Handler gate(const Image& image,uintptr_t entry,uintptr_t call,uintptr_t ui_getter,
                     uintptr_t initialized,uintptr_t ui_class) {
@@ -314,8 +314,9 @@ inline Handler gate(const Image& image,uintptr_t entry,uintptr_t call,uintptr_t 
     image.slot(ui_class);
     Cursor c(image,call,64);
     const auto mobile=c.take();
-    require(mobile.call() && mobile.relative(image)==ui_getter && c.take().cmp(0,1),
-        "native layout Mobile condition differs");
+    require(mobile.call() && mobile.h.len==5 && mobile.relative(image)==ui_getter,"native layout UI getter differs");
+    const auto mobile_compare=c.take();
+    require(mobile_compare.cmp(0,1) && mobile_compare.h.len==3,"native layout Mobile condition differs");
     const auto rejected=c.take();require(rejected.condition(5),"native layout must reject non-Mobile");
     const auto source=c.take();
     require(source.indirect_call() && source.base()==rip && source.h.len==6,"native layout source is not an indirect call");
@@ -328,9 +329,9 @@ inline Handler gate(const Image& image,uintptr_t entry,uintptr_t call,uintptr_t 
     Cursor initialize(image,cold.relative(image),64);
     const auto init=initialize.take();require(init.call(),"native layout initialization call missing");
     const auto again=initialize.take();
-    require(again.call() && again.relative(image)==ui_getter && initialize.take().cmp(0,1),
-        "native layout cold path uses another layout");
-    const auto cold_compare=decode(image,again.next());
+    require(again.call() && again.h.len==5 && again.relative(image)==ui_getter,"native layout cold getter differs");
+    const auto cold_compare=initialize.take();
+    require(cold_compare.cmp(0,1) && cold_compare.h.len==3,"native layout cold comparison differs");
     const auto branch=initialize.take();auto cold_edge=branch;
     if(branch.condition(4)) {
         require(branch.relative(image)==source.at && initialize.at==rejected.relative(image),

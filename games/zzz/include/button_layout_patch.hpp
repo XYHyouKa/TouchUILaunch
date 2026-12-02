@@ -205,6 +205,9 @@ template<class Memory=ButtonLayoutMemory> class BasicButtonLayoutPatch {
         return true;
     }
 public:
+    // Read-only structural/evidence check. install() additionally verifies live
+    // allocation, permissions and bytes before any conditional mutation.
+    static bool accepts_plan(const discovery::button_layout::Plan& plan){return valid(plan);}
     BasicButtonLayoutPatch()=default;
     BasicButtonLayoutPatch(const BasicButtonLayoutPatch&)=delete;
     BasicButtonLayoutPatch& operator=(const BasicButtonLayoutPatch&)=delete;

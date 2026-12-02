@@ -174,8 +174,9 @@ For an explicit read-only button-layout check against a newly supplied module:
 ./build/windows-x64-release/Release/ButtonLayoutTests.exe --sample 'C:/Samples/ZZZ/new/GameAssembly.dll'
 ```
 
-This mode runs automatic discovery and validates each planned local edit without
-loading or executing the sample, installing a patch, or writing game files. It
+This mode runs automatic discovery and the installer's read-only plan validation,
+then validates original/calculated replacement words without loading or executing
+the sample, installing a patch, or writing game files. It
 prints primary/cold sites and their edit kinds: legacy comparisons/equality
 branches, or native-source local layout calls/returns and cold rejoins. Native
 plans can contain two, three or four aligned words. It does not use an

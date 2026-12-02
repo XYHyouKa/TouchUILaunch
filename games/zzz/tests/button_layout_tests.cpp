@@ -636,12 +636,14 @@ void static_sample(const char* path) {
     const discovery::Image image(bytes);const auto result=discovery::discover(image);
     check(result.button_layout.plan.has_value(),result.button_layout.error.c_str());
     const auto& plan=*result.button_layout.plan;
+    check(touchui::zzz::ButtonLayoutPatch::accepts_plan(plan),"sample plan fails installer shape/evidence validation");
     for(const auto& site:plan.sites) {
         check(image.read<uint64_t>(site.word)==site.expected,"sample edit expected word differs");
         const auto expected=discovery::button_layout::replacement_word(site);
         check(expected && *expected==site.replacement,"sample edit is not an allowed local replacement");
         std::cout<<"site compare=0x"<<std::hex<<site.compare<<" patch=0x"<<site.patch<<" word=0x"<<site.word
-            <<" kind="<<discovery::button_layout::edit_name(site.edit)<<std::dec<<"\n";
+            <<" kind="<<discovery::button_layout::edit_name(site.edit)<<" expected_word=0x"<<site.expected
+            <<" replacement_word=0x"<<site.replacement<<std::dec<<"\n";
     }
     std::cout<<"PASS: read-only sample discovery; sites="<<plan.sites.size()<<"; no game code loaded or executed\n";
 }
